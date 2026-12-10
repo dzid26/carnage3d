@@ -142,6 +142,9 @@ public:
     // Get speed, pixels per tick
     int GetSpeedPixels() const;
 
+    // Get signed speed along the car heading, negative when the car moves backwards, in whole pixels per tick
+    int GetForwardSpeedPixels() const;
+
     // Get collision box corners in local space
     void GetChassisCornersLocal(glm::vec2 corners[4]) const;
 
@@ -254,6 +257,7 @@ private:
     {
         float mSteerDirection = 0.0f;
         float mDriveDirection = 0.0f;
+        float mBrakePedal = 0.0f;
         bool mHandBrake = false;
     };
 
@@ -262,7 +266,7 @@ private:
 
     // Apply tyre friction and drive force at tyre position
     // @returns Lateral force
-    float ApplyTyreForce(eCarTire tireID, float forwardFriction, float lateralFriction, float driveForce);
+    float ApplyTyreForce(eCarTire tireID, float forwardFriction, float lateralFriction, float driveForce, float brakeForce);
 
     // Get tire velocities
     glm::vec2 GetTireLateralVelocity(eCarTire tireID) const;

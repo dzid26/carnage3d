@@ -21,6 +21,8 @@ static const float CarMassScale = 60.0f; // style data mass to kilograms
 static const float CarRearTyreCoef = 1.5f;
 static const float CoachRearTyreCoef = 3.0f;
 static const float CarHandBrakeLateralCoef = 0.6f;
+// foot brake force per unit of style data, calibrated so a car with 0.9 friction brakes as hard as the reverse gear used to
+static const float CarFootbrakeForceScale = 9.9f;
 static const float CarSteeringLockAngle = 0.873f; // radians
 static const float CarSteeringCenterAngle = 0.139f; // radians
 static const float CarSteeringRecenterSpeed = 3.24f; // radians per second, 0.139 per tick
@@ -311,6 +313,7 @@ void Vehicle::SimulationStep()
         bool isTurretControl = (mTurret != nullptr) && ctlState.mHorn;
         currCtlState.mSteerDirection = isTurretControl ? 0.0f : ctlState.mSteerDirection;
         currCtlState.mHandBrake = ctlState.mHandBrake;
+        currCtlState.mBrakePedal = ctlState.mBrakePedal;
     }
     mCtlState = currCtlState;
 
@@ -2212,6 +2215,12 @@ int Vehicle::GetSpeedPixels() const
     return (int) Convert::MetersPerSecondToPixelsPerTick(glm::length(mPhysicsBody->GetLinearVelocity()));
 }
 
+int Vehicle::GetForwardSpeedPixels() const
+{
+    glm::vec2 forward = mPhysicsBody->GetWorldVector(LocalForwardVector);
+    return (int) Convert::MetersPerSecondToPixelsPerTick(glm::dot(forward, mPhysicsBody->GetLinearVelocity()));
+}
+
 float Vehicle::GetCurrentThrust() const
 {
     if (mCurrentDamage > 25)
@@ -2435,8 +2444,23 @@ void Vehicle::UpdateTyreForces(const DriveCtlState& currCtlState)
         rearLateralFriction = mCarInfo->mTyreAdhesionY * (isCoach ? CoachRearTyreCoef : CarHandBrakeLateralCoef);
     }
 
-    float lateralForce = ApplyTyreForce(eCarTire_Front, mCarInfo->mTyreAdhesionX, mCarInfo->mTyreAdhesionY, 0.0f);
-    lateralForce += ApplyTyreForce(eCarTire_Rear, rearForwardFriction, rearLateralFriction, driveForce);
+    // foot brake force from the style data, split between the axles by the bias
+    const float footBrake = mCarInfo->mFootbrakeFriction * CarFootbrakeForceScale * currCtlState.mBrakePedal;
+    float brakeForce = 0.0f;
+    if (footBrake > 0.0f)
+    {
+        // the brake is limited to the force that stops the car within one step
+        const float metersPerSecond = Convert::PixelsPerTickToMetersPerSecond(1.0f);
+        const float forceScale = CarMassScale * metersPerSecond * GTA_TICKS_PER_SECOND;
+        const float bodySpeed = glm::dot(mPhysicsBody->GetWorldVector(LocalForwardVector), mPhysicsBody->GetLinearVelocity()) / metersPerSecond;
+        const float stopForce = std::fabs(bodySpeed) * mPhysicsBody->GetMass() / (gPhysics.GetSimulationStepTime() * forceScale);
+        brakeForce = std::min(footBrake, stopForce) * -glm::sign(bodySpeed);
+    }
+
+    float lateralForce = ApplyTyreForce(eCarTire_Front, mCarInfo->mTyreAdhesionX, mCarInfo->mTyreAdhesionY, 0.0f,
+        brakeForce * mCarInfo->mFrontBrakeBias);
+    lateralForce += ApplyTyreForce(eCarTire_Rear, rearForwardFriction, rearLateralFriction, driveForce,
+        brakeForce * (1.0f - mCarInfo->mFrontBrakeBias));
     mSkidValue = std::fabs(lateralForce);
 
     // hand brake with gas always makes skid
@@ -2446,7 +2470,7 @@ void Vehicle::UpdateTyreForces(const DriveCtlState& currCtlState)
     }
 }
 
-float Vehicle::ApplyTyreForce(eCarTire tireID, float forwardFriction, float lateralFriction, float driveForce)
+float Vehicle::ApplyTyreForce(eCarTire tireID, float forwardFriction, float lateralFriction, float driveForce, float brakeForce)
 {
     glm::vec2 tirePosition = GetTirePosition(tireID);
     glm::vec2 tireForward = GetTireForward(tireID);
@@ -2454,12 +2478,20 @@ float Vehicle::ApplyTyreForce(eCarTire tireID, float forwardFriction, float late
 
     // tyre forces are in pixels per tick and do not use mass
     float metersPerSecond = Convert::PixelsPerTickToMetersPerSecond(1.0f);
+    float forceScale = CarMassScale * metersPerSecond * GTA_TICKS_PER_SECOND;
     glm::vec2 tireVelocity = mPhysicsBody->GetLinearVelocityFromWorldPoint(tirePosition) / metersPerSecond;
-    float forwardForce = driveForce - forwardFriction * glm::dot(tireVelocity, tireForward);
+    float forwardSpeed = glm::dot(tireVelocity, tireForward);
+    float forwardForce = driveForce - forwardFriction * forwardSpeed;
     float lateralForce = -lateralFriction * glm::dot(tireVelocity, tireLateral);
 
-    float forceScale = CarMassScale * metersPerSecond * GTA_TICKS_PER_SECOND;
-    mPhysicsBody->AddForce((tireForward * forwardForce + tireLateral * lateralForce) * forceScale, tirePosition);
+    glm::vec2 force = tireForward * forwardForce + tireLateral * lateralForce;
+    if (brakeForce != 0.0f)
+    {
+        // the brake is a force along the car axis, so it does not depend on the steering angle
+        force += mPhysicsBody->GetWorldVector(LocalForwardVector) * brakeForce;
+    }
+
+    mPhysicsBody->AddForce(force * forceScale, tirePosition);
     return lateralForce;
 }
 

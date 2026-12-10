@@ -475,15 +475,15 @@ void HumanPlayer::ProcessRepetitiveActions()
             mCtlState.mSteerDirection -= 1.0f;
         }
 
-        mCtlState.mAcceleration = 0.0f;
-        if (GetActionState(eInputAction_Accelerate))
-        {
-            mCtlState.mAcceleration += 1.0f;
-        }
-        if (GetActionState(eInputAction_Reverse))
-        {
-            mCtlState.mAcceleration -= 1.0f;
-        }
+        const bool forward = GetActionState(eInputAction_Accelerate);
+        const bool reverse = GetActionState(eInputAction_Reverse);
+
+        // the reverse key is the foot brake, and becomes the reverse gear once the car stopped with the gas released
+        debug_assert(mCharacter->mCurrentCar);
+        const bool autoReverseActive = reverse && !forward && (mCharacter->mCurrentCar->GetForwardSpeedPixels() <= 0);
+
+        mCtlState.mAcceleration = autoReverseActive ? -1.0f : (forward && !reverse ? 1.0f : 0.0f);
+        mCtlState.mBrakePedal = (reverse && !autoReverseActive) ? 1.0f : 0.0f;
 
         mCtlState.mHandBrake = GetActionState(eInputAction_HandBrake);
         mCtlState.mHorn = GetActionState(eInputAction_Horn);
