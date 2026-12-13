@@ -142,8 +142,8 @@ public:
     // Get speed, pixels per tick
     int GetSpeedPixels() const;
 
-    // Get signed speed along the car heading, negative when the car moves backwards, in whole pixels per tick
-    int GetForwardSpeedPixels() const;
+    // Get signed speed along the car heading, negative when the car moves backwards, in meters per second
+    float GetForwardSpeed() const;
 
     // Get collision box corners in local space
     void GetChassisCornersLocal(glm::vec2 corners[4]) const;

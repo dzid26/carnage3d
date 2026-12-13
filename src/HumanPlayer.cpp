@@ -13,6 +13,9 @@
 #include "DebugRenderer.h"
 #include "RenderingManager.h"
 
+// a pedal turns from a brake into a gear once the car is slower than this, in meters per second
+static const float PedalEngageSpeed = 0.1f;
+
 HumanPlayer::HumanPlayer(Pedestrian* character)
     : CharacterController(character, eCharacterControllerType_Human)
     , mLastDistrictIndex()
@@ -478,12 +481,17 @@ void HumanPlayer::ProcessRepetitiveActions()
         const bool forward = GetActionState(eInputAction_Accelerate);
         const bool reverse = GetActionState(eInputAction_Reverse);
 
-        // the reverse key is the foot brake, and becomes the reverse gear once the car stopped with the gas released
+        // each pedal brakes while the car still rolls the other way, and drives it once the car stopped or rolls its way
         debug_assert(mCharacter->mCurrentCar);
-        const bool autoReverseActive = reverse && !forward && (mCharacter->mCurrentCar->GetForwardSpeedPixels() <= 0);
+        const float forwardSpeed = mCharacter->mCurrentCar->GetForwardSpeed();
+        const bool forwardPedal = forward && !reverse;
+        const bool reversePedal = reverse && !forward;
+        const bool brakePedal = (forward && reverse)
+            || (forwardPedal && (forwardSpeed < -PedalEngageSpeed))
+            || (reversePedal && (forwardSpeed > PedalEngageSpeed));
 
-        mCtlState.mAcceleration = autoReverseActive ? -1.0f : (forward && !reverse ? 1.0f : 0.0f);
-        mCtlState.mBrakePedal = (reverse && !autoReverseActive) ? 1.0f : 0.0f;
+        mCtlState.mAcceleration = brakePedal ? 0.0f : (forwardPedal ? 1.0f : (reversePedal ? -1.0f : 0.0f));
+        mCtlState.mBrakePedal = brakePedal ? 1.0f : 0.0f;
 
         mCtlState.mHandBrake = GetActionState(eInputAction_HandBrake);
         mCtlState.mHorn = GetActionState(eInputAction_Horn);
