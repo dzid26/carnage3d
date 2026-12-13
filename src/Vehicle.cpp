@@ -21,6 +21,9 @@ static const float CarMassScale = 60.0f; // style data mass to kilograms
 static const float CarRearTyreCoef = 1.5f;
 static const float CoachRearTyreCoef = 3.0f;
 static const float CarHandBrakeLateralCoef = 0.6f;
+// lateral grip comes from the slip angle; this forward speed, in meters per second, is where one radian of slip
+// gives the same force the old sideways speed damper did at that speed
+static const float CarTyreSlipAngleSpeed = 30.0f;
 static const float CarSteeringLockAngle = 0.873f; // radians
 static const float CarSteeringCenterAngle = 0.139f; // radians
 static const float CarSteeringRecenterSpeed = 3.24f; // radians per second, 0.139 per tick
@@ -235,8 +238,15 @@ void Vehicle::SetupMassData()
 {
     // style data has center of mass and moment of inertia in pixels
     glm::vec2 centerOfMass = Convert::PixelsToMeters(glm::ivec2(mCarInfo->mCy, mCarInfo->mCx));
-    float rotationalInertia = mCarInfo->mMoment * MAP_SPRITE_SCALE * MAP_SPRITE_SCALE;
-    mPhysicsBody->SetMassData(mCarInfo->mMass * CarMassScale, centerOfMass, rotationalInertia * CarMassScale);
+    float mass = mCarInfo->mMass * CarMassScale;
+    float rotationalInertia = mCarInfo->mMoment * MAP_SPRITE_SCALE * MAP_SPRITE_SCALE * CarMassScale;
+    mPhysicsBody->SetMassData(mass, centerOfMass, rotationalInertia);
+
+    // a sideways force at a tyre meets the body's mass and the lever arm it has around the centre of mass
+    float frontLever = mFrontTireOffset - centerOfMass.x;
+    float rearLever = mRearTireOffset - centerOfMass.x;
+    mFrontTyreEffectiveMass = 1.0f / (1.0f / mass + (frontLever * frontLever) / rotationalInertia);
+    mRearTyreEffectiveMass = 1.0f / (1.0f / mass + (rearLever * rearLever) / rotationalInertia);
 }
 
 void Vehicle::HandleDespawn()
@@ -2454,11 +2464,24 @@ float Vehicle::ApplyTyreForce(eCarTire tireID, float forwardFriction, float late
 
     // tyre forces are in pixels per tick and do not use mass
     float metersPerSecond = Convert::PixelsPerTickToMetersPerSecond(1.0f);
-    glm::vec2 tireVelocity = mPhysicsBody->GetLinearVelocityFromWorldPoint(tirePosition) / metersPerSecond;
-    float forwardForce = driveForce - forwardFriction * glm::dot(tireVelocity, tireForward);
-    float lateralForce = -lateralFriction * glm::dot(tireVelocity, tireLateral);
-
     float forceScale = CarMassScale * metersPerSecond * GTA_TICKS_PER_SECOND;
+    glm::vec2 tireVelocity = mPhysicsBody->GetLinearVelocityFromWorldPoint(tirePosition) / metersPerSecond;
+    float forwardSpeed = glm::dot(tireVelocity, tireForward);
+    float forwardForce = driveForce - forwardFriction * forwardSpeed;
+
+    // lateral force comes from the slip angle, the tyre's sideways speed against its forward speed, so a slow car
+    // keeps its grip instead of sliding sideways
+    float lateralSpeed = glm::dot(tireVelocity, tireLateral);
+    float slipAngle = std::atan2(lateralSpeed, std::fabs(forwardSpeed));
+    float lateralForce = -lateralFriction * CarTyreSlipAngleSpeed * slipAngle;
+
+    // that force is a damper which gets stiffer as the car slows down, up to the point where a step cannot take it;
+    // both axles push on the same body, so each is held to half of the force that cancels its sideways speed within
+    // one step, and a stiffer one would make the next step undo it and shake the car at a standstill
+    float tyreMass = (tireID == eCarTire_Front) ? mFrontTyreEffectiveMass : mRearTyreEffectiveMass;
+    float stopForce = 0.5f * std::fabs(lateralSpeed) * tyreMass / (gPhysics.GetSimulationStepTime() * forceScale);
+    lateralForce = glm::clamp(lateralForce, -stopForce, stopForce);
+
     mPhysicsBody->AddForce((tireForward * forwardForce + tireLateral * lateralForce) * forceScale, tirePosition);
     return lateralForce;
 }

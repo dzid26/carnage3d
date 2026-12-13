@@ -320,6 +320,8 @@ private:
     // physics params
     float mFrontTireOffset = 0.0f; // steer
     float mRearTireOffset = 0.0f; // drive
+    float mFrontTyreEffectiveMass = 0.0f; // mass the body turns into a sideways force at the front tyre, kilograms
+    float mRearTyreEffectiveMass = 0.0f; // same for the rear tyre
     float mSteeringAngleRadians = 0.0f;
     float mSteeringAngleWorld = 0.0f; // front tyres direction in world space, radians
     float mSkidValue = 0.0f; // sum of tyres lateral forces
