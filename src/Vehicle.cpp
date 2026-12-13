@@ -21,6 +21,8 @@ static const float CarMassScale = 60.0f; // style data mass to kilograms
 static const float CarRearTyreCoef = 1.5f;
 static const float CoachRearTyreCoef = 3.0f;
 static const float CarHandBrakeLateralCoef = 0.6f;
+// foot brake force per unit of style data, calibrated so a car with 0.9 friction brakes as hard as the reverse gear used to
+static const float CarFootbrakeForceScale = 9.9f;
 // lateral grip comes from the slip angle; this forward speed, in meters per second, is where one radian of slip
 // gives the same force the old sideways speed damper did at that speed
 static const float CarTyreSlipAngleSpeed = 30.0f;
@@ -321,6 +323,7 @@ void Vehicle::SimulationStep()
         bool isTurretControl = (mTurret != nullptr) && ctlState.mHorn;
         currCtlState.mSteerDirection = isTurretControl ? 0.0f : ctlState.mSteerDirection;
         currCtlState.mHandBrake = ctlState.mHandBrake;
+        currCtlState.mBrakePedal = ctlState.mBrakePedal;
     }
     mCtlState = currCtlState;
 
@@ -2222,6 +2225,12 @@ int Vehicle::GetSpeedPixels() const
     return (int) Convert::MetersPerSecondToPixelsPerTick(glm::length(mPhysicsBody->GetLinearVelocity()));
 }
 
+int Vehicle::GetForwardSpeedPixels() const
+{
+    glm::vec2 forward = mPhysicsBody->GetWorldVector(LocalForwardVector);
+    return (int) Convert::MetersPerSecondToPixelsPerTick(glm::dot(forward, mPhysicsBody->GetLinearVelocity()));
+}
+
 float Vehicle::GetCurrentThrust() const
 {
     if (mCurrentDamage > 25)
@@ -2445,8 +2454,13 @@ void Vehicle::UpdateTyreForces(const DriveCtlState& currCtlState)
         rearLateralFriction = mCarInfo->mTyreAdhesionY * (isCoach ? CoachRearTyreCoef : CarHandBrakeLateralCoef);
     }
 
-    float lateralForce = ApplyTyreForce(eCarTire_Front, mCarInfo->mTyreAdhesionX, mCarInfo->mTyreAdhesionY, 0.0f);
-    lateralForce += ApplyTyreForce(eCarTire_Rear, rearForwardFriction, rearLateralFriction, driveForce);
+    // foot brake force from the style data, split between the axles by the bias
+    const float footBrake = mCarInfo->mFootbrakeFriction * CarFootbrakeForceScale * currCtlState.mBrakePedal;
+
+    float lateralForce = ApplyTyreForce(eCarTire_Front, mCarInfo->mTyreAdhesionX, mCarInfo->mTyreAdhesionY, 0.0f,
+        footBrake * mCarInfo->mFrontBrakeBias);
+    lateralForce += ApplyTyreForce(eCarTire_Rear, rearForwardFriction, rearLateralFriction, driveForce,
+        footBrake * (1.0f - mCarInfo->mFrontBrakeBias));
     mSkidValue = std::fabs(lateralForce);
 
     // hand brake with gas always makes skid
@@ -2456,7 +2470,7 @@ void Vehicle::UpdateTyreForces(const DriveCtlState& currCtlState)
     }
 }
 
-float Vehicle::ApplyTyreForce(eCarTire tireID, float forwardFriction, float lateralFriction, float driveForce)
+float Vehicle::ApplyTyreForce(eCarTire tireID, float forwardFriction, float lateralFriction, float driveForce, float brakeForce)
 {
     glm::vec2 tirePosition = GetTirePosition(tireID);
     glm::vec2 tireForward = GetTireForward(tireID);
@@ -2468,6 +2482,12 @@ float Vehicle::ApplyTyreForce(eCarTire tireID, float forwardFriction, float late
     glm::vec2 tireVelocity = mPhysicsBody->GetLinearVelocityFromWorldPoint(tirePosition) / metersPerSecond;
     float forwardSpeed = glm::dot(tireVelocity, tireForward);
     float forwardForce = driveForce - forwardFriction * forwardSpeed;
+    if (brakeForce > 0.0f)
+    {
+        // the brake can only stop the wheel, it never turns it backwards
+        float stopForce = std::fabs(forwardSpeed) * mPhysicsBody->GetMass() / (gPhysics.GetSimulationStepTime() * forceScale);
+        forwardForce -= glm::sign(forwardSpeed) * std::min(brakeForce, stopForce);
+    }
 
     // lateral force comes from the slip angle, the tyre's sideways speed against its forward speed, so a slow car
     // keeps its grip instead of sliding sideways
