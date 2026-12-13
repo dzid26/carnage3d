@@ -266,7 +266,7 @@ private:
 
     // Apply tyre friction and drive force at tyre position
     // @returns Lateral force
-    float ApplyTyreForce(eCarTire tireID, float forwardFriction, float lateralFriction, float driveForce, float brakeForce);
+    float ApplyTyreForce(eCarTire tireID, float forwardFriction, float lateralFriction, float driveForce);
 
     // Get tire velocities
     glm::vec2 GetTireLateralVelocity(eCarTire tireID) const;

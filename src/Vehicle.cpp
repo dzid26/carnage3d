@@ -18,6 +18,8 @@
 
 // original game physics constants
 static const float CarMassScale = 60.0f; // style data mass to kilograms
+// tyre forces are in pixels per tick, this turns them into newtons
+static const float CarForceScale = CarMassScale * MAP_SPRITE_SCALE * GTA_TICKS_PER_SECOND * GTA_TICKS_PER_SECOND;
 static const float CarRearTyreCoef = 1.5f;
 static const float CoachRearTyreCoef = 3.0f;
 static const float CarHandBrakeLateralCoef = 0.6f;
@@ -2454,14 +2456,23 @@ void Vehicle::UpdateTyreForces(const DriveCtlState& currCtlState)
         rearLateralFriction = mCarInfo->mTyreAdhesionY * (isCoach ? CoachRearTyreCoef : CarHandBrakeLateralCoef);
     }
 
-    // foot brake force from the style data, split between the axles by the bias
+    // foot brake force from the style data
     const float footBrake = mCarInfo->mFootbrakeFriction * CarFootbrakeForceScale * currCtlState.mBrakePedal;
 
-    float lateralForce = ApplyTyreForce(eCarTire_Front, mCarInfo->mTyreAdhesionX, mCarInfo->mTyreAdhesionY, 0.0f,
-        footBrake * mCarInfo->mFrontBrakeBias);
-    lateralForce += ApplyTyreForce(eCarTire_Rear, rearForwardFriction, rearLateralFriction, driveForce,
-        footBrake * (1.0f - mCarInfo->mFrontBrakeBias));
+    float lateralForce = ApplyTyreForce(eCarTire_Front, mCarInfo->mTyreAdhesionX, mCarInfo->mTyreAdhesionY, 0.0f);
+    lateralForce += ApplyTyreForce(eCarTire_Rear, rearForwardFriction, rearLateralFriction, driveForce);
     mSkidValue = std::fabs(lateralForce);
+
+    // the foot brake pushes along the car's own heading, so it slows the car without turning it; it can stop
+    // the car within one step but never push it backwards
+    if (footBrake > 0.0f)
+    {
+        glm::vec2 bodyForward = mPhysicsBody->GetWorldVector(LocalForwardVector);
+        float forwardSpeed = glm::dot(bodyForward, mPhysicsBody->GetLinearVelocity());
+        float stopForce = std::fabs(forwardSpeed) * mPhysicsBody->GetMass()
+            / (gPhysics.GetSimulationStepTime() * CarForceScale);
+        mPhysicsBody->AddForce(-bodyForward * glm::sign(forwardSpeed) * std::min(footBrake, stopForce) * CarForceScale);
+    }
 
     // hand brake with gas always makes skid
     if (currCtlState.mHandBrake && (currCtlState.mDriveDirection > 0.0f) && (GetSpeedPixels() > 2))
@@ -2470,7 +2481,7 @@ void Vehicle::UpdateTyreForces(const DriveCtlState& currCtlState)
     }
 }
 
-float Vehicle::ApplyTyreForce(eCarTire tireID, float forwardFriction, float lateralFriction, float driveForce, float brakeForce)
+float Vehicle::ApplyTyreForce(eCarTire tireID, float forwardFriction, float lateralFriction, float driveForce)
 {
     glm::vec2 tirePosition = GetTirePosition(tireID);
     glm::vec2 tireForward = GetTireForward(tireID);
@@ -2478,16 +2489,9 @@ float Vehicle::ApplyTyreForce(eCarTire tireID, float forwardFriction, float late
 
     // tyre forces are in pixels per tick and do not use mass
     float metersPerSecond = Convert::PixelsPerTickToMetersPerSecond(1.0f);
-    float forceScale = CarMassScale * metersPerSecond * GTA_TICKS_PER_SECOND;
     glm::vec2 tireVelocity = mPhysicsBody->GetLinearVelocityFromWorldPoint(tirePosition) / metersPerSecond;
     float forwardSpeed = glm::dot(tireVelocity, tireForward);
     float forwardForce = driveForce - forwardFriction * forwardSpeed;
-    if (brakeForce > 0.0f)
-    {
-        // the brake can only stop the wheel, it never turns it backwards
-        float stopForce = std::fabs(forwardSpeed) * mPhysicsBody->GetMass() / (gPhysics.GetSimulationStepTime() * forceScale);
-        forwardForce -= glm::sign(forwardSpeed) * std::min(brakeForce, stopForce);
-    }
 
     // lateral force comes from the slip angle, the tyre's sideways speed against its forward speed, so a slow car
     // keeps its grip instead of sliding sideways
@@ -2499,10 +2503,10 @@ float Vehicle::ApplyTyreForce(eCarTire tireID, float forwardFriction, float late
     // both axles push on the same body, so each is held to half of the force that cancels its sideways speed within
     // one step, and a stiffer one would make the next step undo it and shake the car at a standstill
     float tyreMass = (tireID == eCarTire_Front) ? mFrontTyreEffectiveMass : mRearTyreEffectiveMass;
-    float stopForce = 0.5f * std::fabs(lateralSpeed) * tyreMass / (gPhysics.GetSimulationStepTime() * forceScale);
-    lateralForce = glm::clamp(lateralForce, -stopForce, stopForce);
+    float stopLateralForce = 0.5f * std::fabs(lateralSpeed) * tyreMass / (gPhysics.GetSimulationStepTime() * CarForceScale);
+    lateralForce = glm::clamp(lateralForce, -stopLateralForce, stopLateralForce);
 
-    mPhysicsBody->AddForce((tireForward * forwardForce + tireLateral * lateralForce) * forceScale, tirePosition);
+    mPhysicsBody->AddForce((tireForward * forwardForce + tireLateral * lateralForce) * CarForceScale, tirePosition);
     return lateralForce;
 }
 
