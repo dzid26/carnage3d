@@ -192,6 +192,15 @@ public:
     bool IsCarDoorFree(const Vehicle* car, const glm::vec2& doorPosition) const;
 
 private:
+    // Velocity projected out of contacted cars
+    struct CarContactSlide
+    {
+        glm::vec2 mVelocity{0.0f}; // velocity with components moving into cars removed
+    };
+
+    // Projects velocity out of contacted cars
+    CarContactSlide SlideAlongCarContacts(const glm::vec2& velocity) const;
+
     // override SpriteAnimListener
     bool OnAnimFrameAction(SpriteAnimation* animation, int frameIndex, eSpriteAnimAction actionID) override;
 
